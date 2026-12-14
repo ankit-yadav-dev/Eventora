@@ -42,6 +42,24 @@ const Home = () => {
         document.getElementById('events')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
+    const features = [
+        {
+            icon: <FaRegClock />,
+            title: 'Fast Booking',
+            text: 'Secure your tickets instantly with our fast streamlined booking infrastructure built for speed.',
+        },
+        {
+            icon: <FaTicketAlt />,
+            title: 'Seamless Access',
+            text: 'Download tickets instantly or manage them right from your personal dashboard with ease.',
+        },
+        {
+            icon: <FaShieldAlt />,
+            title: 'Secure Platform',
+            text: 'All transactions and registrations are protected by modern security and 2FA OTP verification.',
+        },
+    ];
+
     return (
         <div className="flex flex-col min-h-screen">
             {/* Hero Section */}
@@ -115,27 +133,27 @@ const Home = () => {
 
             {/* Why Choose Us / Features row */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-8 mb-16 px-2">
-                <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center text-center hover:-translate-y-1 transition duration-300">
-                    <div className="w-16 h-16 bg-gray-900 text-white rounded-2xl flex items-center justify-center text-2xl mb-6 shadow-md shadow-gray-200/50">
-                        <FaRegClock />
+                {features.map((feature, index) => (
+                    <div
+                        key={feature.title}
+                        style={{ animationDelay: `${index * 150}ms` }}
+                        className="group relative overflow-hidden bg-white p-8 rounded-2xl shadow-sm border border-gray-100
+                       flex flex-col items-center text-center
+                       animate-fade-up motion-reduce:animate-none
+                       transition-all duration-300 hover:-translate-y-2 hover:shadow-xl"
+                    >
+                        <div className="w-16 h-16 bg-gray-900 text-white rounded-2xl flex items-center justify-center text-2xl mb-6 shadow-md shadow-gray-200/50
+                            transition-transform duration-300 group-hover:scale-110 group-hover:-rotate-6">
+                            {feature.icon}
+                        </div>
+                        <h3 className="text-xl font-bold text-gray-900 mb-3">{feature.title}</h3>
+                        <p className="text-gray-500 text-sm leading-relaxed">{feature.text}</p>
+
+                        {/* Black line that grows along the bottom on hover */}
+                        <span className="absolute bottom-0 left-0 h-1 w-full bg-gray-900 origin-left scale-x-0
+                             transition-transform duration-500 ease-out group-hover:scale-x-100" />
                     </div>
-                    <h3 className="text-xl font-bold text-gray-900 mb-3">Fast Booking</h3>
-                    <p className="text-gray-500 text-sm leading-relaxed">Secure your tickets instantly with our fast streamlined booking infrastructure built for speed.</p>
-                </div>
-                <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center text-center hover:-translate-y-1 transition duration-300">
-                    <div className="w-16 h-16 bg-gray-900 text-white rounded-2xl flex items-center justify-center text-2xl mb-6 shadow-md shadow-gray-200/50">
-                        <FaTicketAlt />
-                    </div>
-                    <h3 className="text-xl font-bold text-gray-900 mb-3">Seamless Access</h3>
-                    <p className="text-gray-500 text-sm leading-relaxed">Download tickets instantly or manage them right from your personal dashboard with ease.</p>
-                </div>
-                <div className="bg-white p-8 rounded-2xl shadow-sm border border-gray-100 flex flex-col items-center text-center hover:-translate-y-1 transition duration-300">
-                    <div className="w-16 h-16 bg-gray-900 text-white rounded-2xl flex items-center justify-center text-2xl mb-6 shadow-md shadow-gray-200/50">
-                        <FaShieldAlt />
-                    </div>
-                    <h3 className="text-xl font-bold text-gray-900 mb-3">Secure Platform</h3>
-                    <p className="text-gray-500 text-sm leading-relaxed">All transactions and registrations are protected by modern security and 2FA OTP verification.</p>
-                </div>
+                ))}
             </div>
 
             {/* Events header: title + search + count */}

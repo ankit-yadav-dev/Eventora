@@ -76,3 +76,9 @@ Open [the Compose app](http://127.0.0.1:3000). Nginx serves static assets and de
 Before public use, terminate TLS, use an authenticated backed-up production replica set, verify Gmail delivery, configure monitoring and restrict direct API access. The bundled single-node database is for private use and provides no high availability. Set `TRUST_PROXY=1` only behind a trusted single proxy that overwrites forwarding headers. Configure real client IP handling for additional proxy layers. Rate limits are per process. Use a shared store before scaling horizontally. Review browser token storage and the content security policy with your threat model.
 
 GitHub Actions runs lint, a client build, isolated database tests, a Compose health and routing smoke test, and Chrome tests. It does not deploy or publish images.
+
+### Existing Render services
+
+The Docker frontend uses the `client` root directory. Nginx renders its config on container startup and proxies `/api/` to the separate backend for `eventora-ankit.onrender.com`. The default outside that hostname is Compose's `http://server:5000`. Override `API_ORIGIN` on the frontend container for other hosts. Use the trusted backend origin only, without a trailing slash or `/api`. The frontend never needs database or email secrets.
+
+Deploy the Docker backend from `server` and check `/api/health` before relying on the upgraded booking endpoints. Check both services' deployed commit IDs against GitHub main. For CI-gated deployments, inspect the Actions run if the live commit remains unchanged. Test the built Nginx frontend with `APP_URL` set to its local URL and run `npm run test:ui`. Vite preview alone does not enforce the production content security policy.

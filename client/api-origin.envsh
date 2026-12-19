@@ -1,0 +1,9 @@
+#!/bin/sh
+# Sourced by the Nginx entrypoint before it renders default.conf.
+if [ -z "${API_ORIGIN:-}" ]; then
+  case "${RENDER_EXTERNAL_HOSTNAME:-}" in
+    eventora-ankit.onrender.com) API_ORIGIN=https://eventora-backend-docker.onrender.com ;;
+    *) API_ORIGIN=http://server:5000 ;;
+  esac
+fi
+export API_ORIGIN

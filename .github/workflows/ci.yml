@@ -1,47 +1,44 @@
 name: CI
-
-on:
-  push:
-    branches: [main]
-  pull_request:
-    branches: [main]
-
+on: [push, pull_request]
+permissions:
+  contents: read
 jobs:
-  client:
+  verify:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: client
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 22.19.0
           cache: npm
-          cache-dependency-path: client/package-lock.json
-      - run: npm ci
+          cache-dependency-path: |
+            package-lock.json
+            client/package-lock.json
+            server/package-lock.json
+      - run: npm ci && npm ci --prefix client && npm ci --prefix server
       - run: npm run lint
-      - run: npm run build
-
-  server:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: server
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: server/package-lock.json
-      - run: npm ci
-      - run: node --check server.js
-
-  docker:
-    needs: [client, server]
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - run: docker build -t eventora-server ./server
-      - run: docker build -t eventora-client ./client
+      - run: npm run build --prefix client
+      - name: Start disposable test replica set
+        run: |
+          docker run -d --name testdb -p 127.0.0.1:27018:27017 mongo:7 --replSet test --bind_ip_all
+          for i in {1..30}; do
+            docker exec testdb mongosh --quiet --eval 'rs.initiate()' && break
+            sleep 2
+          done
+          for i in {1..30}; do
+            docker exec testdb mongosh --quiet --eval 'quit(db.hello().isWritablePrimary?0:1)' && exit 0
+            sleep 2
+          done
+          exit 1
+      - run: npm run test:db --prefix server
+      - name: Check Compose and reverse proxy
+        run: |
+          export JWT_SECRET="$(openssl rand -hex 48)" EMAIL_USER="ci@example.test" EMAIL_PASS="$(openssl rand -hex 16)"
+          docker compose config --quiet
+          docker compose up --build --wait --wait-timeout 180
+          curl -fsS http://127.0.0.1:3000/api/health
+          curl -fsS http://127.0.0.1:3000/login | grep 'id="root"'
+      - run: npm run test:ui
+        env:
+          APP_URL: http://127.0.0.1:3000

@@ -1,31 +1,57 @@
 services:
   mongo:
     image: mongo:7
+    command: ["mongod", "--replSet", "rs0", "--bind_ip_all"]
+    restart: unless-stopped
     volumes:
       - mongo_data:/data/db
-
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { quit(rs.status().ok && db.hello().isWritablePrimary ? 0 : 1) } catch (e) { if (e.code === 94) rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}); quit(1) }"
+      interval: 5s
+      timeout: 8s
+      retries: 24
   server:
     build: ./server
-    ports:
-      - "5000:5000"
+    restart: unless-stopped
     environment:
       PORT: 5000
-      MONGODB_URL: mongodb://mongo:27017/eventora
-      JWT_SECRET: local_dev_secret
-      EMAIL_USER: ${EMAIL_USER}
-      EMAIL_PASS: ${EMAIL_PASS}
+      TRUST_PROXY: "1"
+      MONGODB_URL: ${COMPOSE_MONGODB_URL:-mongodb://mongo:27017/eventora?replicaSet=rs0}
+      JWT_SECRET: ${JWT_SECRET:?Set a random JWT secret}
+      EMAIL_USER: ${EMAIL_USER:?Set Gmail address}
+      EMAIL_PASS: ${EMAIL_PASS:?Set Gmail app password}
+      CLIENT_ORIGIN: ${CLIENT_ORIGIN:-http://localhost:3000}
     depends_on:
-      - mongo
-
+      mongo:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:5000/api/health').then(r=>process.exit(r.ok?0:1))",
+        ]
+      interval: 5s
+      timeout: 5s
+      retries: 18
   client:
-    build:
-      context: ./client
-      args:
-        VITE_API_URL: http://localhost:5000/api
+    build: ./client
+    restart: unless-stopped
     ports:
-      - "3000:80"
+      - "127.0.0.1:3000:80"
     depends_on:
-      - server
-
+      server:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 volumes:
   mongo_data:

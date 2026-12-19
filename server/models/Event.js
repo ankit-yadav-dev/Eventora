@@ -1,6 +1,7 @@
-const mongoose = require('mongoose');
+const mongoose = require('mongoose')
 
-const eventSchema = new mongoose.Schema({
+const eventSchema = new mongoose.Schema(
+  {
     title: { type: String, required: true },
     description: { type: String, required: true },
     date: { type: Date, required: true },
@@ -10,7 +11,10 @@ const eventSchema = new mongoose.Schema({
     availableSeats: { type: Number, required: true },
     image: { type: String },
     ticketPrice: { type: Number, required: true, default: 0 },
-    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
-}, { timestamps: true });
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' },
+  },
+  { timestamps: true },
+)
 
-module.exports = mongoose.model('Event', eventSchema);
+eventSchema.index({ date: 1 })
+module.exports = mongoose.model('Event', eventSchema)

@@ -1,124 +1,125 @@
-const Booking = require('../models/Booking');
-const Event = require('../models/Event');
-const OTP = require('../models/OTP');
-const { sendBookingEmail, sendOTPEmail } = require('../utils/email');
-
-const generateOTP = () => Math.floor(100000 + Math.random() * 900000).toString();
-
+const Booking = require('../models/Booking')
+const Event = require('../models/Event')
+const User = require('../models/User')
+const mongoose = require('mongoose')
+const mail = require('../utils/email')
+const { check, issue, consume } = require('../utils/verification')
+async function available(req) {
+  const { eventId } = req.body
+  check(
+    typeof eventId === 'string' && mongoose.isObjectIdOrHexString(eventId),
+    'Invalid event.',
+  )
+  const event = await Event.findById(eventId)
+  check(event, 'Event not found.', 404)
+  check(
+    event.date > Date.now() && event.availableSeats > 0,
+    'This event has ended or sold out.',
+    409,
+  )
+  check(
+    !(await Booking.exists({
+      userId: req.user.id,
+      eventId,
+      status: { $in: ['pending', 'confirmed'] },
+    })),
+    'You already have a request for this event.',
+    409,
+  )
+  return event
+}
 exports.sendBookingOTP = async (req, res) => {
-    try {
-        const otp = generateOTP();
-        await OTP.findOneAndDelete({ email: req.user.email, action: 'event_booking' });
-        await OTP.create({ email: req.user.email, otp, action: 'event_booking' });
-        await sendOTPEmail(req.user.email, otp, 'event_booking');
-        res.json({ message: 'OTP sent successfully' });
-    } catch (error) {
-        res.status(500).json({ message: 'Error sending OTP', error: error.message });
-    }
-};
-
+  const event = await available(req)
+  await issue(req.user.email, event.id)
+  res.json({ message: 'Code sent.' })
+}
 exports.bookEvent = async (req, res) => {
-    try {
-        const { eventId, otp } = req.body;
-
-        // Verify OTP explicitly before proceeding
-        const validOTP = await OTP.findOne({ email: req.user.email, otp, action: 'event_booking' });
-        if (!validOTP) {
-            return res.status(400).json({ message: 'Invalid or expired OTP for booking' });
-        }
-
-        const event = await Event.findById(eventId);
-        if (!event) return res.status(404).json({ message: 'Event not found' });
-        if (event.availableSeats <= 0) return res.status(400).json({ message: 'No seats available' });
-
-        const existingBooking = await Booking.findOne({ userId: req.user.id, eventId });
-        if (existingBooking && existingBooking.status !== 'cancelled') {
-            return res.status(400).json({ message: 'Already booked or pending' });
-        }
-
-        const booking = await Booking.create({
-            userId: req.user.id,
-            eventId,
-            status: 'pending',
-            paymentStatus: 'not_paid',
-            amount: event.ticketPrice
-        });
-
-        await OTP.deleteOne({ _id: validOTP._id }); // cleanup
-
-        res.status(201).json({ message: 'Booking request submitted', booking });
-    } catch (error) {
-        res.status(500).json({ message: 'Server Error', error: error.message });
-    }
-};
-
+  const event = await available(req)
+  await consume(req.user.email, req.body.otp, event.id)
+  const booking = await mongoose.connection.transaction(async (session) => {
+    // Touch the event to serialize submissions against deletion and confirmation.
+    const current = await Event.findOneAndUpdate(
+      { _id: event.id, date: { $gt: new Date() }, availableSeats: { $gt: 0 } },
+      { $inc: { __v: 1 } },
+      { session, returnDocument: 'after' },
+    )
+    check(current, 'Event no longer available.', 409)
+    return new Booking({
+      eventId: event.id,
+      userId: req.user.id,
+      amount: current.ticketPrice,
+    }).save({ session })
+  })
+  res.status(201).json({ booking })
+}
 exports.confirmBooking = async (req, res) => {
-    try {
-        const { paymentStatus } = req.body; // 'paid' or 'not_paid'
-        const booking = await Booking.findById(req.params.id).populate('userId').populate('eventId');
-        if (!booking) return res.status(404).json({ message: 'Booking not found' });
-
-        if (booking.status === 'confirmed') return res.status(400).json({ message: 'Booking is already confirmed' });
-
-        const event = await Event.findById(booking.eventId._id);
-        if (event.availableSeats <= 0) {
-            return res.status(400).json({ message: 'No seats available to confirm this booking' });
-        }
-
-        booking.status = 'confirmed';
-        if (paymentStatus) {
-            booking.paymentStatus = paymentStatus;
-        }
-        await booking.save();
-
-        event.availableSeats -= 1;
-        await event.save();
-
-        // Send email on admin confirmation
-        await sendBookingEmail(booking.userId.email, booking.userId.name, booking.eventId.title);
-
-        res.json({ message: 'Booking confirmed successfully', booking });
-    } catch (error) {
-        res.status(500).json({ message: 'Server Error', error: error.message });
-    }
-};
-
+  const { paymentStatus = 'not_paid' } = req.body
+  check(['paid', 'not_paid'].includes(paymentStatus), 'Invalid payment status.')
+  const { booking, event, user } = await mongoose.connection.transaction(
+    async (session) => {
+      const booking = await Booking.findOneAndUpdate(
+        { _id: req.params.id, status: 'pending' },
+        { status: 'confirmed', paymentStatus },
+        { session, returnDocument: 'after' },
+      )
+      check(booking, 'Only pending requests can be confirmed.', 409)
+      const event = await Event.findOneAndUpdate(
+        {
+          _id: booking.eventId,
+          date: { $gt: new Date() },
+          availableSeats: { $gt: 0 },
+        },
+        { $inc: { availableSeats: -1 } },
+        { session },
+      )
+      check(event, 'Event has ended, sold out or been removed.', 409)
+      const user = await User.findById(booking.userId, 'name email', {
+        session,
+      })
+      check(user, 'Attendee no longer exists.', 409)
+      return { booking, event, user }
+    },
+  )
+  mail
+    .sendBookingEmail(user.email, user.name, event.title)
+    .catch(() => console.error('Confirmation email delivery failed'))
+  res.json({ booking })
+}
 exports.getMyBookings = async (req, res) => {
-    try {
-        const bookings = req.user.role === 'admin'
-            ? await Booking.find().populate('eventId').populate('userId', 'name email').sort({ createdAt: -1 })
-            : await Booking.find({ userId: req.user.id }).populate('eventId').sort({ createdAt: -1 });
-        res.json(bookings);
-    } catch (error) {
-        res.status(500).json({ message: 'Server Error', error: error.message });
-    }
-};
-
+  const admin = req.user.role === 'admin'
+  const filter = admin ? {} : { userId: req.user.id }
+  if (req.query.eventId !== undefined) {
+    check(mongoose.isObjectIdOrHexString(req.query.eventId), 'Invalid event.')
+    filter.eventId = req.query.eventId
+  }
+  const query = Booking.find(filter)
+    .populate('eventId')
+    .sort({ createdAt: -1 })
+  if (admin) query.populate('userId', 'name email')
+  res.json(await query)
+}
 exports.cancelBooking = async (req, res) => {
-    try {
-        const booking = await Booking.findById(req.params.id);
-        if (!booking) return res.status(404).json({ message: 'Booking not found' });
-        if (booking.userId.toString() !== req.user.id && req.user.role !== 'admin') {
-            return res.status(403).json({ message: 'Not authorized' });
-        }
-        if (booking.status === 'cancelled') return res.status(400).json({ message: 'Already cancelled' });
-
-        const wasConfirmed = booking.status === 'confirmed';
-
-        booking.status = 'cancelled';
-        await booking.save();
-
-        // Only restore the seat if it was actually confirmed and deducted
-        if (wasConfirmed) {
-            const event = await Event.findById(booking.eventId);
-            if (event) {
-                event.availableSeats += 1;
-                await event.save();
-            }
-        }
-
-        res.json({ message: 'Booking cancelled successfully' });
-    } catch (error) {
-        res.status(500).json({ message: 'Server Error', error: error.message });
+  await mongoose.connection.transaction(async (session) => {
+    const booking = await Booking.findById(req.params.id).session(session)
+    check(booking, 'Booking not found.', 404)
+    check(
+      req.user.role === 'admin' || booking.userId.equals(req.user.id),
+      'Access denied.',
+      403,
+    )
+    check(booking.status !== 'cancelled', 'Already cancelled.', 409)
+    if (booking.status === 'confirmed') {
+      await Event.updateOne(
+        {
+          _id: booking.eventId,
+          $expr: { $lt: ['$availableSeats', '$totalSeats'] },
+        },
+        { $inc: { availableSeats: 1 } },
+        { session },
+      )
     }
-};
+    booking.status = 'cancelled'
+    await booking.save({ session })
+  })
+  res.json({ message: 'Booking cancelled.' })
+}

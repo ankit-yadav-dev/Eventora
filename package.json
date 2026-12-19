@@ -5,9 +5,13 @@
   "scripts": {
     "client": "cd client && npm run dev",
     "server": "cd server && npm run dev",
-    "dev": "concurrently \"npm run server\" \"npm run client\""
+    "dev": "concurrently \"npm run server\" \"npm run client\"",
+    "lint": "npm run lint --prefix client && npm run lint --prefix server",
+    "test:ui": "playwright test tests --workers=1"
   },
   "devDependencies": {
-    "concurrently": "^10.0.3"
+    "@playwright/test": "^1.66.1",
+    "concurrently": "^10.0.3",
+    "prettier": "^3.10.3"
   }
 }
